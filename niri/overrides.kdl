@@ -1,0 +1,26 @@
+// ---- Pixel look overrides ----
+// Included AFTER noctalia.kdl in config.kdl so it wins over noctalia's generated colors.
+// Thin light-grey border around every window, no colored focus ring.
+layout {
+    gaps 16
+
+    focus-ring {
+        off
+    }
+
+    border {
+        on
+        width 2
+        active-color "#d8d8d8"
+        inactive-color "#3a3a3a"
+        urgent-color "#ba3c38"
+    }
+
+    shadow {
+        on
+        softness 30
+        spread 4
+        offset x=0 y=6
+        color "#0009"
+    }
+}
