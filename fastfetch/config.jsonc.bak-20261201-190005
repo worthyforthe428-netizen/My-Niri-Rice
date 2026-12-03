@@ -1,0 +1,52 @@
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+
+    "logo": {
+        "type": "auto",
+        "padding": { "top": 1, "left": 2, "right": 3 }
+    },
+
+    "display": {
+        "separator": "  ",
+        "color": { "separator": "bright_black" },
+        "percent": { "type": 3 },
+        "bar": {
+            "char": {
+                "elapsed": "━",
+                "total": "─"
+            },
+            "width": 12
+        }
+    },
+
+    "modules": [
+        "break",
+        {
+            "type": "title",
+            "color": { "user": "magenta", "at": "bright_black", "host": "cyan" }
+        },
+        { "type": "custom", "format": "┌──────────────── Hardware ────────────────┐", "outputColor": "bright_black" },
+        { "type": "host",    "key": "│  󰌢 Host   ", "keyColor": "blue" },
+        { "type": "cpu",     "key": "│  󰻠 CPU    ", "keyColor": "blue" },
+        { "type": "gpu",     "key": "│  󰢮 GPU    ", "keyColor": "blue" },
+        { "type": "display", "key": "│  󰍹 Screen ", "keyColor": "blue" },
+        { "type": "disk",    "key": "│  󰋊 Disk   ", "keyColor": "blue", "format": "{size-used} / {size-total} {size-percentage}" },
+        { "type": "memory",  "key": "│  󰍛 RAM    ", "keyColor": "blue", "format": "{used} / {total} {percentage}" },
+        { "type": "custom", "format": "├──────────────── Software ────────────────┤", "outputColor": "bright_black" },
+        { "type": "os",       "key": "│  󰣇 OS     ", "keyColor": "magenta" },
+        { "type": "kernel",   "key": "│  󰒋 Kernel ", "keyColor": "magenta" },
+        { "type": "packages", "key": "│  󰏖 Pkgs   ", "keyColor": "magenta" },
+        { "type": "shell",    "key": "│  󰆍 Shell  ", "keyColor": "magenta" },
+        { "type": "de",       "key": "│  󰧨 DE     ", "keyColor": "magenta" },
+        { "type": "wm",       "key": "│  󱂬 WM     ", "keyColor": "magenta" },
+        { "type": "terminal", "key": "│  󰞷 Term   ", "keyColor": "magenta" },
+        { "type": "custom", "format": "├────────────────── Status ─────────────────┤", "outputColor": "bright_black" },
+        { "type": "uptime",  "key": "│  󰅐 Uptime ", "keyColor": "cyan" },
+        { "type": "battery", "key": "│  󰁹 Power  ", "keyColor": "cyan" },
+        { "type": "localip", "key": "│  󰩟 IP     ", "keyColor": "cyan" },
+        { "type": "custom", "format": "└──────────────────────────────────────────┘", "outputColor": "bright_black" },
+        "break",
+        { "type": "colors", "paddingLeft": 2, "symbol": "circle" },
+        "break"
+    ]
+}
