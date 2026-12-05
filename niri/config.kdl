@@ -392,6 +392,7 @@ binds {
     Mod+Shift+Comma { spawn-sh "noctalia msg settings-toggle"; }
     Alt+Tab { spawn-sh "noctalia msg window-switcher hold"; }
     Mod+Alt+Tab { switch-layout "next"; }
+    Mod+Alt+V hotkey-overlay-title="Proton VPN: connect" { spawn "/home/worthy/.local/bin/vpn-on"; }
 
 
 
