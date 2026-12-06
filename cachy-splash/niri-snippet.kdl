@@ -1,0 +1,16 @@
+// Add these to ~/.config/niri/config.kdl
+
+// 1) Start the splash on login (next to your other spawn-at-startup lines):
+spawn-sh-at-startup "python3 ~/.local/share/cachy-splash/splash.py"
+
+// 2) Window rule: fullscreen, no border/shadow/rounding.
+//    Put it AFTER your other window rules / includes so it wins.
+window-rule {
+    match app-id="^cachy\\.splash$"
+    open-fullscreen true
+    open-focused true
+    border { off; }
+    shadow { off; }
+    geometry-corner-radius 0
+    opacity 1.0
+}
