@@ -270,6 +270,8 @@ layout {
 // See the binds section below for more spawn examples.
 
 spawn-at-startup "noctalia"
+// Pixel CachyOS splash on login.
+spawn-sh-at-startup "python3 ~/.local/share/cachy-splash/splash.py"
 // spawn-sh so the ~ actually gets expanded by the shell.
 spawn-sh-at-startup "swaybg -m fill -i ~/aaa.png"
 // waybar disabled: noctalia already draws the top bar (as in the screenshot).
@@ -280,7 +282,7 @@ spawn-sh-at-startup "swaybg -m fill -i ~/aaa.png"
 
 hotkey-overlay {
     // Uncomment this line to disable the "Important Hotkeys" pop-up at startup.
-    // skip-at-startup
+    skip-at-startup
 }
 
 // Uncomment this line to ask the clients to omit their client-side decorations if possible.
@@ -666,3 +668,15 @@ include "noctalia.kdl"
 // Pixel look overrides live in their own file (niri merges layout across includes,
 // but forbids two layout blocks in the same file). Must stay after noctalia.kdl.
 include "overrides.kdl"
+
+// Pixel CachyOS login splash: fullscreen, no border/shadow/rounding.
+window-rule {
+    match app-id="^cachy\\.splash$"
+    open-fullscreen true
+    open-focused true
+    border { off; }
+    shadow { off; }
+    geometry-corner-radius 0
+    opacity 1.0
+}
+
