@@ -1,6 +1,6 @@
 # My-Niri-Dotfiles
 
-<img width="1920" height="1080" alt="Screenshot_2026-12-02_19-18-16" src="https://github.com/user-attachments/assets/a9b6fa44-5ada-48f8-bf96-a92060dd6f9d" />
+
 
 ## Requrenments
 
