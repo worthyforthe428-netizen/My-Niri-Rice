@@ -1,0 +1,2 @@
+{ "logo": { "type": "none" }, "display": { "pipe": true },
+  "modules": [ { "type": "cpu", "key": " ", "format": "{name}|{cores-logical}|{freq-max}" } ] }
