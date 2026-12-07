@@ -9,10 +9,10 @@
 - fish
 - Proton vpn
   
-## install:
+## install
 
 dotfiles
-```bash
+```fish
 git clone https://github.com/worthyforthe428-netizen/My-Niri-Rice && cd My-Niri-Rice && ./install.sh
 ```
 Proton vpn
