@@ -4,6 +4,10 @@
 layout {
     gaps 16
 
+    // Open/keep windows in the middle of the screen.
+    center-focused-column "always"
+    always-center-single-column
+
     focus-ring {
         off
     }

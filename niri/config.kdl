@@ -121,7 +121,7 @@ layout {
     // - "always", the focused column will always be centered.
     // - "on-overflow", focusing a column will center it if it doesn't fit
     //   together with the previously focused column.
-    center-focused-column "never"
+    center-focused-column "always"
 
     // You can customize the widths that "switch-preset-column-width" (Mod+R) toggles between.
     preset-column-widths {
@@ -269,11 +269,12 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-spawn-at-startup "noctalia"
-// Pixel CachyOS splash on login.
 spawn-sh-at-startup "python3 ~/.local/share/cachy-splash/splash.py"
+// Pixel CachyOS splash on login.
+spawn-at-startup "noctalia"
 // spawn-sh so the ~ actually gets expanded by the shell.
-spawn-sh-at-startup "swaybg -m fill -i ~/aaa.png"
+// Restores the last wallpaper chosen in wallpicker (image via swaybg, video via mpvpaper).
+spawn-sh-at-startup "~/.local/bin/wallpicker --restore"
 // waybar disabled: noctalia already draws the top bar (as in the screenshot).
 // spawn-at-startup "waybar"
 
@@ -325,10 +326,8 @@ window-rule {
     default-column-width {}
 }
 
-layer-rule {
-    match namespace="^mpvpaper$"
-    place-within-backdrop true
-}
+// mpvpaper must NOT use place-within-backdrop: that shows the live wallpaper only
+// in the overview backdrop and leaves workspaces plain gray.
 
 overview {
     backdrop-color "transparent"
@@ -390,6 +389,7 @@ binds {
     Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "swaylock"; }
 
     Mod+Space { spawn-sh "noctalia msg panel-toggle launcher"; }
+    Mod+Shift+W hotkey-overlay-title="Pick a Wallpaper" { spawn-sh "~/.local/bin/wallpicker"; }
     Mod+S { spawn-sh "noctalia msg panel-toggle control-center"; }
     Mod+Shift+Comma { spawn-sh "noctalia msg settings-toggle"; }
     Alt+Tab { spawn-sh "noctalia msg window-switcher hold"; }
@@ -640,6 +640,7 @@ binds {
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
 
+    Mod+Shift+S { screenshot; }
     Print { screenshot; }
     Ctrl+Print { screenshot-screen; }
     Alt+Print { screenshot-window; }
