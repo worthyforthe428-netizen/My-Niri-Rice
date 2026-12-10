@@ -1,0 +1,14 @@
+// Restore the last wallpaper at login (top level of ~/.config/niri/config.kdl).
+// spawn-sh so that ~ is expanded by the shell.
+spawn-sh-at-startup "~/.local/bin/wallpicker --restore"
+
+// Live wallpapers need a transparent overview backdrop to stay visible.
+// Do NOT give mpvpaper place-within-backdrop: the video would then show only in the
+// overview and the workspaces would stay plain gray.
+overview {
+    backdrop-color "transparent"
+}
+
+binds {
+    Mod+Shift+W hotkey-overlay-title="Pick a Wallpaper" { spawn-sh "~/.local/bin/wallpicker"; }
+}

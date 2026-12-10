@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Wallpaper Picker
+Comment=Choose static or live wallpapers
+Exec=wallpicker
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;

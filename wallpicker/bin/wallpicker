@@ -1,0 +1,623 @@
+#!/usr/bin/env python3
+"""wallpicker — GTK4 wallpaper picker for niri.
+
+Static images go through noctalia (falls back to swaybg if noctalia is not running).
+Live wallpapers (videos/GIFs) play with mpvpaper; noctalia's own wallpaper layer is
+switched off while a video plays, because it would otherwise cover mpvpaper.
+
+Usage:
+  wallpicker            open the GUI
+  wallpicker --restore  re-apply the last wallpaper (use at niri startup)
+  wallpicker FILE       apply FILE directly
+  wallpicker --optimize-all   prepare screen-sized copies of every live wallpaper
+"""
+import fcntl
+import hashlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG_DIR = HOME / ".config" / "wallpicker"
+STATE_FILE = CONFIG_DIR / "state.json"
+THUMB_DIR = HOME / ".cache" / "wallpicker" / "thumbs"
+FRAME_DIR = HOME / ".cache" / "wallpicker" / "frames"
+OPTIMIZED_DIR = HOME / ".cache" / "wallpicker" / "optimized"
+# Live wallpapers are re-encoded once to screen size at this frame rate: a 4K60 file
+# decodes ~12x more pixels per second than a 1080p screen can show.
+LIVE_FPS = 30
+FALLBACK_SCREEN = (1920, 1080)
+INTEL_RENDER_NODE = "/dev/dri/renderD128"
+# Decode on the GPU that drives the screen; "auto" picked nvdec-copy on hybrid laptops,
+# waking the NVIDIA card and copying every frame back.
+MPV_HWDEC = "vaapi,vaapi-copy"
+# Always synced (recursively), on top of any folders the user adds.
+SYNC_DIRS = [HOME / "Downloads", HOME / "Videos", HOME / "Pictures", HOME / "Desktop"]
+SKIP_DIR_NAMES = {"Screenshots", "node_modules", "__pycache__"}
+NOCTALIA_TIMEOUT_SECONDS = 10
+NOCTALIA_STARTUP_WAIT_SECONDS = 8
+RESCAN_DEBOUNCE_MS = 1500
+THUMB_SIZE = 320
+OLD_PROCESS_GRACE_SECONDS = 0.4
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".jxl"}
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".gif"}
+
+DEFAULT_STATE = {
+    "folders": [],  # extra folders added from the GUI
+    "current": None,
+    "mode": "fill",
+    "mute": True,
+}
+FIT_MODES = ["fill", "fit", "center", "stretch", "tile"]
+# mpv equivalents of swaybg modes
+MPV_FIT = {
+    "fill": "panscan=1.0",
+    "fit": "panscan=0.0",
+    "center": "panscan=0.0 video-unscaled=downscale-big",
+    "stretch": "keepaspect=no",
+    "tile": "panscan=1.0",
+}
+
+
+# ---------------------------------------------------------------- state
+
+def load_state() -> dict:
+    try:
+        data = json.loads(STATE_FILE.read_text())
+        return {**DEFAULT_STATE, **data}
+    except FileNotFoundError:
+        return dict(DEFAULT_STATE)
+    except (json.JSONDecodeError, OSError) as err:
+        print(f"wallpicker: ignoring unreadable state ({err})", file=sys.stderr)
+        return dict(DEFAULT_STATE)
+
+
+def save_state(state: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    tmp.replace(STATE_FILE)
+
+
+def kind_of(path: Path) -> str | None:
+    ext = path.suffix.lower()
+    if ext in IMAGE_EXTS:
+        return "image"
+    if ext in VIDEO_EXTS:
+        return "video"
+    return None
+
+
+def all_folders(extra: list[str]) -> list[Path]:
+    folders, seen = [], set()
+    for f in [*SYNC_DIRS, *map(Path, extra)]:
+        f = f.expanduser()
+        if f.is_dir() and f.resolve() not in seen:
+            seen.add(f.resolve())
+            folders.append(f)
+    return folders
+
+
+def scan_folders(folders: list[Path]) -> list[Path]:
+    """All images/videos under the folders, skipping hidden dirs; newest first."""
+    found: dict[Path, float] = {}
+    for root in folders:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames
+                           if not d.startswith(".") and d not in SKIP_DIR_NAMES]
+            for name in filenames:
+                p = Path(dirpath) / name
+                if name.startswith(".") or not kind_of(p):
+                    continue
+                try:
+                    found[p.resolve()] = p.stat().st_mtime
+                except OSError:
+                    continue
+    return sorted(found, key=found.get, reverse=True)
+
+
+# ---------------------------------------------------------------- backend
+
+def _pids_of(name: str) -> list[int]:
+    out = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
+    return [int(x) for x in out.stdout.split()]
+
+
+def _spawn_detached(cmd: list[str]) -> subprocess.Popen:
+    return subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,  # survives the GUI closing
+    )
+
+
+def build_command(path: Path, mode: str, mute: bool) -> list[str]:
+    if kind_of(path) == "image":
+        return ["swaybg", "-o", "*", "-m", mode, "-i", str(path)]
+    opts = ["loop", MPV_FIT.get(mode, MPV_FIT["fill"]), f"hwdec={MPV_HWDEC}",
+            "profile=fast", "framedrop=vo"]
+    if mute:
+        opts.append("no-audio")
+    return ["mpvpaper", "-p", "-o", " ".join(opts), "ALL", str(path)]
+
+
+def noctalia_running() -> bool:
+    return bool(_pids_of("noctalia"))
+
+
+def _noctalia(*args: str) -> None:
+    result = subprocess.run(["noctalia", "msg", *args], capture_output=True, text=True,
+                            timeout=NOCTALIA_TIMEOUT_SECONDS)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(f"noctalia {args[0]} failed: {detail}")
+
+
+def _kill(pids: list[int]) -> None:
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
+def video_frame(path: Path) -> Path | None:
+    """Full-size still of a video, so noctalia can derive theme colors from it."""
+    FRAME_DIR.mkdir(parents=True, exist_ok=True)
+    stat = path.stat()
+    key = hashlib.sha1(f"{path}:{stat.st_mtime_ns}:{stat.st_size}".encode()).hexdigest()
+    frame = FRAME_DIR / f"{key}.png"
+    if not frame.exists():
+        subprocess.run(["ffmpegthumbnailer", "-i", str(path), "-o", str(frame), "-s", "0", "-t", "10%"],
+                       capture_output=True)
+    return frame if frame.exists() else None
+
+
+def screen_size() -> tuple[int, int]:
+    """Largest current output mode in physical pixels."""
+    try:
+        out = subprocess.run(["niri", "msg", "-j", "outputs"], capture_output=True, text=True,
+                             timeout=5, check=True)
+        sizes = []
+        for o in json.loads(out.stdout).values():
+            if o.get("current_mode") is not None:
+                m = o["modes"][o["current_mode"]]
+                sizes.append((m["width"], m["height"]))
+        return max(sizes, key=lambda wh: wh[0] * wh[1]) if sizes else FALLBACK_SCREEN
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError, IndexError):
+        return FALLBACK_SCREEN
+
+
+def _probe(path: Path) -> tuple[int, int, float]:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=width,height,avg_frame_rate", "-of", "json", str(path)],
+                         capture_output=True, text=True, timeout=15, check=True)
+    st = json.loads(out.stdout)["streams"][0]
+    num, _, den = st.get("avg_frame_rate", "0/1").partition("/")
+    fps = float(num) / float(den) if float(den or 0) else 0.0
+    return int(st["width"]), int(st["height"]), fps
+
+
+def _cover_size(w: int, h: int, screen: tuple[int, int]) -> tuple[int, int]:
+    """Smallest size that still covers the screen (never upscales), even dimensions."""
+    scale = min(1.0, max(screen[0] / w, screen[1] / h))
+    return max(2, round(w * scale / 2) * 2), max(2, round(h * scale / 2) * 2)
+
+
+def optimized_cache_path(path: Path) -> Path:
+    stat = path.stat()
+    w, h = screen_size()
+    key = hashlib.sha1(f"{path}:{stat.st_mtime_ns}:{stat.st_size}:{w}x{h}:{LIVE_FPS}".encode()).hexdigest()
+    return OPTIMIZED_DIR / f"{key}.mkv"
+
+
+def optimized_video(path: Path) -> Path:
+    """Screen-sized, LIVE_FPS copy of a video (cached). Falls back to the original."""
+    target = optimized_cache_path(path)
+    if target.exists():
+        return target
+    try:
+        w, h, fps = _probe(path)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, KeyError, IndexError, ValueError):
+        return path
+    out_w, out_h = _cover_size(w, h, screen_size())
+    if (out_w, out_h) == (w, h) and 0 < fps <= LIVE_FPS + 1 and path.suffix.lower() != ".gif":
+        return path  # already light enough
+    OPTIMIZED_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(f".{os.getpid()}.part.mkv")  # unique per process
+    common = ["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "copy", "-movflags", "+faststart"]
+    attempts = [  # Intel GPU first (seconds), then software
+        ["ffmpeg", "-y", "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", INTEL_RENDER_NODE,
+         "-hwaccel_output_format", "vaapi", "-i", str(path), *common,
+         "-vf", f"fps={LIVE_FPS},scale_vaapi=w={out_w}:h={out_h}", "-c:v", "h264_vaapi", "-qp", "20",
+         str(tmp)],
+        ["ffmpeg", "-y", "-v", "error", "-i", str(path), *common,
+         "-vf", f"fps={LIVE_FPS},scale={out_w}:{out_h}:flags=lanczos,format=yuv420p",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(tmp)],
+    ]
+    for cmd in attempts:
+        if subprocess.run(cmd, capture_output=True).returncode == 0 and tmp.exists():
+            tmp.replace(target)
+            return target
+    tmp.unlink(missing_ok=True)
+    print(f"wallpicker: could not optimize {path.name}, playing original", file=sys.stderr)
+    return path
+
+
+def optimize_all(extra_folders: list[str]) -> int:
+    """Pre-build optimized copies so picking a live wallpaper is instant. Single instance."""
+    OPTIMIZED_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(OPTIMIZED_DIR / ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0  # another run is already doing it
+    os.nice(19)  # stay out of the way of everything else
+    videos = [p for p in scan_folders(all_folders(extra_folders)) if kind_of(p) == "video"]
+    for video in videos:
+        try:
+            if not optimized_cache_path(video).exists():
+                optimized_video(video)
+        except OSError as err:
+            print(f"wallpicker: skipping {video.name}: {err}", file=sys.stderr)
+    return 0
+
+
+def _start_player(path: Path, mode: str, mute: bool) -> None:
+    if kind_of(path) == "video":
+        path = optimized_video(path)
+    proc = _spawn_detached(build_command(path, mode, mute))
+    time.sleep(OLD_PROCESS_GRACE_SECONDS)
+    if proc.poll() is not None:
+        raise RuntimeError(f"wallpaper process exited immediately (code {proc.returncode})")
+
+
+def apply_wallpaper(path: Path, mode: str, mute: bool) -> None:
+    """Show the new wallpaper first, then remove old ones (no black flash)."""
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} does not exist")
+    kind = kind_of(path)
+    if kind is None:
+        raise ValueError(f"{path.name} is not a supported image or video")
+    old = _pids_of("swaybg") + _pids_of("mpvpaper")
+    noctalia = noctalia_running()
+
+    if kind == "image" and noctalia:
+        _noctalia("wallpaper-set", str(path))
+        _noctalia("config-set", "wallpaper.enabled", "true")
+        _kill(old)
+        return
+
+    _start_player(path, mode, mute)
+    if noctalia:
+        _noctalia("config-set", "wallpaper.enabled", "false")  # stop it covering mpvpaper
+    _kill(old)
+    if kind == "video" and noctalia:
+        frame = video_frame(path)  # slow for 4K, so done after the video is already up
+        if frame:
+            try:
+                _noctalia("wallpaper-set", str(frame))  # theme colors follow the video
+            except RuntimeError as err:
+                print(f"wallpicker: {err}", file=sys.stderr)
+
+
+def restore_wallpaper(path: Path, mode: str, mute: bool) -> None:
+    """Login restore. noctalia persists images itself; videos only need the player."""
+    if kind_of(path) == "video":
+        _kill(_pids_of("swaybg") + _pids_of("mpvpaper"))
+        _start_player(path, mode, mute)
+        return
+    deadline = time.monotonic() + NOCTALIA_STARTUP_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if noctalia_running():
+            return
+        time.sleep(0.5)
+    _start_player(path, mode, mute)  # no noctalia: fall back to swaybg
+
+
+# ---------------------------------------------------------------- thumbnails
+
+def thumbnail_for(path: Path) -> Path | None:
+    """Cached PNG thumbnail; generated with ffmpegthumbnailer (works for images and videos)."""
+    THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    stat = path.stat()
+    key = hashlib.sha1(f"{path}:{stat.st_mtime_ns}:{stat.st_size}".encode()).hexdigest()
+    thumb = THUMB_DIR / f"{key}.png"
+    if thumb.exists():
+        return thumb
+    cmd = ["ffmpegthumbnailer", "-i", str(path), "-o", str(thumb), "-s", str(THUMB_SIZE), "-t", "10%"]
+    result = subprocess.run(cmd, capture_output=True)
+    if result.returncode != 0 or not thumb.exists():
+        return path if kind_of(path) == "image" else None
+    return thumb
+
+
+# ---------------------------------------------------------------- GUI
+
+def run_gui() -> int:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+
+    class Tile(Gtk.Box):
+        def __init__(self, path: Path):
+            super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.path = path
+            self.add_css_class("card")
+            overlay = Gtk.Overlay()
+            self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.COVER)
+            self.picture.set_size_request(220, 124)
+            overlay.set_child(self.picture)
+            if kind_of(path) == "video":
+                badge = Gtk.Label(label="LIVE", halign=Gtk.Align.START, valign=Gtk.Align.START)
+                badge.add_css_class("live-badge")
+                overlay.add_overlay(badge)
+            self.append(overlay)
+            label = Gtk.Label(label=path.name, ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=26)
+            label.add_css_class("caption")
+            label.set_margin_bottom(6)
+            self.append(label)
+            self.set_tooltip_text(str(path))
+
+        def set_thumb(self, thumb: Path | None) -> bool:
+            if thumb:
+                self.picture.set_file(Gio.File.new_for_path(str(thumb)))
+            return GLib.SOURCE_REMOVE
+
+    class Window(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title="Wallpapers", default_width=1000, default_height=680)
+            self.state = load_state()
+            self.filter_kind = "all"
+
+            header = Adw.HeaderBar()
+            open_btn = Gtk.Button(icon_name="document-open-symbolic", tooltip_text="Set any file as wallpaper")
+            open_btn.connect("clicked", self.on_open_file)
+            header.pack_start(open_btn)
+            add_btn = Gtk.Button(icon_name="folder-new-symbolic", tooltip_text="Add a wallpaper folder")
+            add_btn.connect("clicked", self.on_add_folder)
+            header.pack_start(add_btn)
+            refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan folders")
+            refresh.connect("clicked", lambda *_: self.reload())
+            header.pack_start(refresh)
+
+            self.kind_switch = Gtk.DropDown.new_from_strings(["All", "Static", "Live"])
+            self.kind_switch.connect("notify::selected", self.on_filter_changed)
+            header.pack_end(self.kind_switch)
+            self.mode_drop = Gtk.DropDown.new_from_strings([m.capitalize() for m in FIT_MODES])
+            self.mode_drop.set_selected(FIT_MODES.index(self.state.get("mode", "fill")))
+            self.mode_drop.set_tooltip_text("Scaling for live wallpapers (pictures use noctalia's setting)")
+            self.mode_drop.connect("notify::selected", self.on_mode_changed)
+            header.pack_end(self.mode_drop)
+            self.mute_btn = Gtk.ToggleButton(icon_name="audio-volume-muted-symbolic",
+                                             active=self.state.get("mute", True),
+                                             tooltip_text="Mute live wallpapers")
+            self.mute_btn.connect("toggled", self.on_mute_toggled)
+            header.pack_end(self.mute_btn)
+
+            self.search = Gtk.SearchEntry(placeholder_text="Search wallpapers")
+            self.search.connect("search-changed", lambda *_: self.flow.invalidate_filter())
+            header.set_title_widget(self.search)
+
+            self.flow = Gtk.FlowBox(valign=Gtk.Align.START, max_children_per_line=12,
+                                    selection_mode=Gtk.SelectionMode.SINGLE,
+                                    row_spacing=12, column_spacing=12, homogeneous=True)
+            for side in ("top", "bottom", "start", "end"):
+                getattr(self.flow, f"set_margin_{side}")(16)
+            self.flow.set_filter_func(self.filter_tile)
+            self.flow.connect("child-activated", self.on_activated)
+            scroller = Gtk.ScrolledWindow(vexpand=True, child=self.flow)
+
+            self.empty = Adw.StatusPage(
+                icon_name="preferences-desktop-wallpaper-symbolic",
+                title="No wallpapers found",
+                description="Images and videos in Downloads, Videos, Pictures and Desktop show up here\n"
+                            "automatically. Add more folders with the + button, or open any file directly.")
+            self.stack = Gtk.Stack()
+            self.stack.add_named(scroller, "grid")
+            self.stack.add_named(self.empty, "empty")
+
+            self.toasts = Adw.ToastOverlay(child=self.stack)
+            view = Adw.ToolbarView(content=self.toasts)
+            view.add_top_bar(header)
+            self.set_content(view)
+
+            keys = Gtk.EventControllerKey()
+            keys.connect("key-pressed", self.on_key)
+            self.add_controller(keys)
+            self.reload()
+
+        # ---- data
+        def reload(self):
+            while (child := self.flow.get_first_child()) is not None:
+                self.flow.remove(child)
+            folders = all_folders(self.state["folders"])
+            self.watch(folders)
+            paths = scan_folders(folders)
+            tiles = [Tile(p) for p in paths]
+            for tile in tiles:
+                self.flow.append(tile)
+            self.stack.set_visible_child_name("grid" if tiles else "empty")
+            threading.Thread(target=self.load_thumbs, args=(tiles,), daemon=True).start()
+            # Detached, low priority, single instance: keeps working after the picker closes.
+            _spawn_detached([str(Path(__file__).resolve()), "--optimize-all"])
+
+        def watch(self, folders):
+            """Rescan when files appear in a synced folder (e.g. a finished download)."""
+            self.monitors = []
+            for folder in folders:
+                mon = Gio.File.new_for_path(str(folder)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+                mon.connect("changed", self.on_folder_changed)
+                self.monitors.append(mon)
+
+        def on_folder_changed(self, _mon, gfile, _other, event):
+            if event not in (Gio.FileMonitorEvent.CREATED, Gio.FileMonitorEvent.DELETED,
+                             Gio.FileMonitorEvent.MOVED_IN, Gio.FileMonitorEvent.MOVED_OUT,
+                             Gio.FileMonitorEvent.RENAMED, Gio.FileMonitorEvent.CHANGES_DONE_HINT):
+                return
+            if gfile.get_path() and not kind_of(Path(gfile.get_path())):
+                return
+            if getattr(self, "rescan_id", 0):
+                GLib.source_remove(self.rescan_id)
+            self.rescan_id = GLib.timeout_add(RESCAN_DEBOUNCE_MS, self._debounced_reload)
+
+        def _debounced_reload(self):
+            self.rescan_id = 0
+            self.reload()
+            return GLib.SOURCE_REMOVE
+
+        def load_thumbs(self, tiles):
+            for tile in tiles:
+                try:
+                    thumb = thumbnail_for(tile.path)
+                except OSError:
+                    thumb = None
+                GLib.idle_add(tile.set_thumb, thumb)
+
+        def filter_tile(self, child):
+            tile = child.get_child()
+            text = self.search.get_text().lower()
+            if text and text not in tile.path.name.lower():
+                return False
+            return self.filter_kind == "all" or kind_of(tile.path) == self.filter_kind
+
+        # ---- actions
+        def apply(self, path: Path):
+            mode = FIT_MODES[self.mode_drop.get_selected()]
+            mute = self.mute_btn.get_active()
+            first_time = kind_of(path) == "video" and not optimized_cache_path(path).exists()
+            note = "Optimizing for your screen (first time only)…" if first_time else f"Setting {path.name}…"
+            self.toasts.add_toast(Adw.Toast(title=note, timeout=2))
+
+            # The CLI reads mode/mute from the state file, so save them first.
+            save_state({**self.state, "mode": mode, "mute": mute})
+
+            def work():
+                # Separate session: keeps going even if the picker is closed right away.
+                child = subprocess.Popen([str(Path(__file__).resolve()), str(path)],
+                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.PIPE, text=True, start_new_session=True)
+                _, err = child.communicate()
+                error = (err.strip().splitlines() or ["unknown error"])[-1] if child.returncode else None
+                GLib.idle_add(self.applied, path, mode, mute, error)
+            threading.Thread(target=work, daemon=True).start()
+
+        def applied(self, path, mode, mute, error):
+            if error:
+                self.toasts.add_toast(Adw.Toast(title=f"Failed: {error}"))
+                return GLib.SOURCE_REMOVE
+            self.state = {**self.state, "current": str(path), "mode": mode, "mute": mute}
+            save_state(self.state)
+            self.toasts.add_toast(Adw.Toast(title=f"Wallpaper set: {path.name}", timeout=2))
+            return GLib.SOURCE_REMOVE
+
+        def reapply_current(self):
+            current = self.state.get("current")
+            if current and Path(current).is_file():
+                self.apply(Path(current))
+
+        def on_activated(self, _flow, child):
+            self.apply(child.get_child().path)
+
+        def on_filter_changed(self, drop, _pspec):
+            self.filter_kind = ["all", "image", "video"][drop.get_selected()]
+            self.flow.invalidate_filter()
+
+        def on_mode_changed(self, *_):
+            self.reapply_current()
+
+        def on_mute_toggled(self, btn):
+            btn.set_icon_name("audio-volume-muted-symbolic" if btn.get_active()
+                              else "audio-volume-high-symbolic")
+            current = self.state.get("current")
+            if current and kind_of(Path(current)) == "video":
+                self.reapply_current()
+
+        def on_open_file(self, _btn):
+            media = Gtk.FileFilter(name="Images and videos")
+            for ext in IMAGE_EXTS | VIDEO_EXTS:
+                media.add_suffix(ext.lstrip("."))
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            filters.append(media)
+            dialog = Gtk.FileDialog(title="Choose a wallpaper", filters=filters)
+            dialog.open(self, None, self._on_file_chosen)
+
+        def _on_file_chosen(self, dialog, result):
+            try:
+                gfile = dialog.open_finish(result)
+            except GLib.Error:
+                return  # cancelled
+            self.apply(Path(gfile.get_path()))
+
+        def on_add_folder(self, _btn):
+            Gtk.FileDialog(title="Add wallpaper folder").select_folder(self, None, self._on_folder_chosen)
+
+        def _on_folder_chosen(self, dialog, result):
+            try:
+                folder = dialog.select_folder_finish(result).get_path()
+            except GLib.Error:
+                return
+            if Path(folder) not in all_folders(self.state["folders"]):
+                self.state = {**self.state, "folders": [*self.state["folders"], folder]}
+                save_state(self.state)
+                self.reload()
+
+        def on_key(self, _ctl, keyval, _code, _mods):
+            if keyval == Gdk.KEY_Escape:
+                self.close()
+                return True
+            return False
+
+    css = Gtk.CssProvider()
+    css.load_from_string(
+        ".live-badge { background: alpha(#e01b24, 0.9); color: white; font-weight: bold;"
+        " font-size: 9pt; padding: 2px 6px; border-radius: 6px; margin: 6px; }"
+        " flowboxchild { border-radius: 12px; padding: 0; }")
+
+    app = Adw.Application(application_id="local.wallpicker")
+    app.connect("startup", lambda *_: Gtk.StyleContext.add_provider_for_display(
+        Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION))
+    app.connect("activate", lambda a: (a.get_active_window() or Window(a)).present())
+    return app.run([sys.argv[0]])
+
+
+# ---------------------------------------------------------------- CLI
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args:
+        return run_gui()
+    state = load_state()
+    if args[0] == "--optimize-all":
+        return optimize_all(state["folders"])
+    if args[0] == "--restore":
+        current = state.get("current")
+        if not current or not Path(current).is_file():
+            print("wallpicker: nothing to restore", file=sys.stderr)
+            return 1
+        target = Path(current)
+    else:
+        target = Path(args[0]).expanduser().resolve()
+    try:
+        if args[0] == "--restore":
+            restore_wallpaper(target, state["mode"], state["mute"])
+        else:
+            apply_wallpaper(target, state["mode"], state["mute"])
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as err:
+        print(f"wallpicker: {err}", file=sys.stderr)
+        return 1
+    save_state({**state, "current": str(target)})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
