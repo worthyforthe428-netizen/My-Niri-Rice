@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# voice-type — push-to-toggle dictation for Wayland/niri.
+#   voice-type          first call: start recording; second call: stop, transcribe, type
+#   voice-type cancel   stop recording and throw it away
+#
+# Env overrides:
+#   VOICE_TYPE_MODEL  path to ggml whisper model   (default: large-v3-turbo on GPU, small on CPU)
+#   VOICE_TYPE_LANG   language code (ru, en, uk, ...) or "auto"   (default: ru)
+#   VOICE_TYPE_BEAM   beam size; 1 = fastest greedy decoding   (default: 5 on GPU, 1 on CPU)
+#   VOICE_TYPE_GPU    Vulkan device index   (default: 1 = RTX 2050; 0 is the Intel iGPU)
+set -euo pipefail
+
+readonly MODEL_DIR="$HOME/.local/share/voice-type/models"
+readonly TURBO_MODEL="$MODEL_DIR/ggml-large-v3-turbo-q5_0.bin"
+readonly SMALL_MODEL="$MODEL_DIR/ggml-small-q5_1.bin"
+has_gpu_backend() { compgen -G "/usr/lib/ggml/libggml-vulkan*.so" >/dev/null || compgen -G "/usr/lib/ggml/libggml-cuda*.so" >/dev/null; }
+# large-v3-turbo is far better at Russian; on the GPU it takes ~1 s, on CPU alone ~19 s, so it is GPU-only.
+if has_gpu_backend && [[ -f "$TURBO_MODEL" ]]; then USE_GPU=1; else USE_GPU=0; fi
+readonly USE_GPU
+readonly MODEL="${VOICE_TYPE_MODEL:-$( ((USE_GPU)) && echo "$TURBO_MODEL" || echo "$SMALL_MODEL")}"
+readonly LANG_CODE="${VOICE_TYPE_LANG:-ru}"
+readonly BEAM="${VOICE_TYPE_BEAM:-$( ((USE_GPU)) && echo 5 || echo 1)}"
+readonly GPU_DEVICE="${VOICE_TYPE_GPU:-1}"
+readonly VAD_MODEL="$MODEL_DIR/ggml-silero-v5.1.2.bin"
+# A short sample of the wanted style steers whisper toward correct spelling and punctuation.
+readonly PROMPT_RU="Привет! Это обычный текст на русском языке, с правильной пунктуацией."
+readonly STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/voice-type"
+readonly PID_FILE="$STATE_DIR/rec.pid"
+readonly WAV_FILE="$STATE_DIR/rec.wav"
+readonly NOTIFY_ID_FILE="$STATE_DIR/notify.id"
+readonly OVERLAY_PID_FILE="$STATE_DIR/overlay.pid"
+readonly OVERLAY_DIR="$HOME/.local/share/voice-type/overlay"
+readonly THREADS="$(( $(nproc) > 8 ? 8 : $(nproc) ))"
+
+mkdir -p "$STATE_DIR"
+
+notify() { # notify <urgency> <message>  — replaces the previous voice-type popup
+  local id; id="$(cat "$NOTIFY_ID_FILE" 2>/dev/null || echo 0)"
+  notify-send -a voice-type -u "$1" -t 4000 -r "$id" -p "Voice typing" "$2" \
+    >"$NOTIFY_ID_FILE" 2>/dev/null || true
+}
+
+die() { notify critical "$1"; echo "voice-type: $1" >&2; exit 1; }
+
+is_recording() { [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
+
+stop_recorder() {
+  local pid; pid="$(cat "$PID_FILE")"
+  kill -INT "$pid" 2>/dev/null || true          # SIGINT lets pw-record finalize the WAV header
+  for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+  rm -f "$PID_FILE"
+  stop_overlay
+}
+
+start_overlay() { # live mic-level display; optional, recording works without it
+  command -v qs >/dev/null && [[ -f "$OVERLAY_DIR/shell.qml" ]] || return 0
+  qs -p "$OVERLAY_DIR" >/dev/null 2>&1 &
+  echo $! >"$OVERLAY_PID_FILE"
+}
+
+stop_overlay() {
+  [[ -f "$OVERLAY_PID_FILE" ]] || return 0
+  kill "$(cat "$OVERLAY_PID_FILE")" 2>/dev/null || true
+  rm -f "$OVERLAY_PID_FILE"
+}
+
+start_recording() {
+  for dep in pw-record whisper-cli wtype; do
+    command -v "$dep" >/dev/null || die "missing dependency: $dep"
+  done
+  [[ -f "$MODEL" || -f "$SMALL_MODEL" ]] || die "model not found: $MODEL"
+  rm -f "$WAV_FILE"
+  pw-record --rate 16000 --channels 1 --format s16 "$WAV_FILE" &
+  echo $! >"$PID_FILE"
+  start_overlay
+  notify normal "🎙 Listening… press the shortcut again to finish"
+}
+
+run_whisper() { # run_whisper <model> <beam> [extra whisper-cli args...]
+  local model="$1" beam="$2"; shift 2
+  local -a args=(-m "$model" -f "$WAV_FILE" -l "$LANG_CODE" -t "$THREADS"
+                 -bs "$beam" -bo "$beam" --no-timestamps --no-prints "$@")
+  [[ -f "$VAD_MODEL" ]] && args+=(--vad -vm "$VAD_MODEL")   # skip silence: faster, fewer hallucinations
+  [[ "$LANG_CODE" == ru ]] && args+=(--prompt "$PROMPT_RU")
+  whisper-cli "${args[@]}" 2>/dev/null
+}
+
+clean_text() { # drop whisper's [BLANK_AUDIO]-style tags and an echoed prompt; join lines
+  sed -E 's/\[[A-Z_ ]+\]//g; s/\((music|silence|inaudible)\)//gI' \
+    | tr '\n' ' ' | tr -s ' ' | sed -E 's/^ +| +$//g' \
+    | grep -vxF -- "$PROMPT_RU" || true
+}
+
+transcribe() {
+  local raw
+  if ((USE_GPU)) && raw="$(run_whisper "$MODEL" "$BEAM" -dev "$GPU_DEVICE")"; then
+    :
+  else  # no GPU, or the GPU run failed: CPU with the small model still works, just less accurately
+    raw="$(run_whisper "$SMALL_MODEL" 1 -ng)" || return 1
+  fi
+  clean_text <<<"$raw"
+}
+
+finish_recording() {
+  stop_recorder
+  [[ -s "$WAV_FILE" ]] || die "no audio captured — check your microphone"
+  notify low "⏳ Transcribing…"
+  local text; text="$(transcribe)" || die "transcription failed"
+  rm -f "$WAV_FILE"
+  if [[ -z "$text" ]]; then notify normal "Heard nothing"; exit 0; fi
+  wtype -- "$text " || die "could not type into focused window"
+  notify low "✓ $text"
+}
+
+case "${1:-toggle}" in
+  toggle) if is_recording; then finish_recording; else start_recording; fi ;;
+  cancel) if is_recording; then stop_recorder; rm -f "$WAV_FILE"; notify low "Cancelled"; fi ;;
+  *) echo "usage: voice-type [toggle|cancel]" >&2; exit 2 ;;
+esac

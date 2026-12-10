@@ -394,6 +394,9 @@ binds {
     Mod+Shift+Comma { spawn-sh "noctalia msg settings-toggle"; }
     Alt+Tab { spawn-sh "noctalia msg window-switcher hold"; }
     Mod+Alt+Tab { switch-layout "next"; }
+    // Voice typing: press once to start listening, again to type the text into the focused window.
+    Mod+Z repeat=false hotkey-overlay-title="Voice typing: start/stop" { spawn "/home/worthy/.local/bin/voice-type"; }
+    Mod+Shift+Z repeat=false hotkey-overlay-title="Voice typing: cancel" { spawn "/home/worthy/.local/bin/voice-type" "cancel"; }
     Mod+Alt+V hotkey-overlay-title="Proton VPN: connect" { spawn "/home/worthy/.local/bin/vpn-on"; }
 
 

@@ -1,0 +1,3 @@
+// Add inside the `binds { ... }` block of ~/.config/niri/config.kdl
+Mod+Z repeat=false hotkey-overlay-title="Voice typing: start/stop" { spawn "sh" "-c" "~/.local/bin/voice-type"; }
+Mod+Shift+Z repeat=false hotkey-overlay-title="Voice typing: cancel" { spawn "sh" "-c" "~/.local/bin/voice-type cancel"; }
