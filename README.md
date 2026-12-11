@@ -6,6 +6,7 @@
 ## Requrenments
 
 - Niri
+- Noctalia shell
 - CachyOs/Arch Linux
 - kitty
 - fish
