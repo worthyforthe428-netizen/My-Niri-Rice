@@ -272,6 +272,8 @@ layout {
 spawn-sh-at-startup "python3 ~/.local/share/cachy-splash/splash.py"
 // Pixel CachyOS splash on login.
 spawn-at-startup "noctalia"
+// Media player with lyrics that slides in from the right screen edge.
+spawn-at-startup "qs" "-n" "-c" "sidetune"
 // spawn-sh so the ~ actually gets expanded by the shell.
 // Restores the last wallpaper chosen in wallpicker (image via swaybg, video via mpvpaper).
 spawn-sh-at-startup "~/.local/bin/wallpicker --restore"
@@ -333,6 +335,15 @@ overview {
     backdrop-color "transparent"
 }
 
+// wallpicker (Mod+Shift+W) pops up as a floating window instead of a tiled column.
+window-rule {
+    match app-id=r#"^local\.wallpicker$"#
+    open-floating true
+    open-focused true
+    default-column-width { fixed 1000; }
+    default-window-height { fixed 680; }
+}
+
 // Open the Firefox picture-in-picture player as floating by default.
 window-rule {
     // This app-id regular expression will work for both:
@@ -390,6 +401,7 @@ binds {
 
     Mod+Space { spawn-sh "noctalia msg panel-toggle launcher"; }
     Mod+Shift+W hotkey-overlay-title="Pick a Wallpaper" { spawn-sh "~/.local/bin/wallpicker"; }
+    Mod+Ctrl+W hotkey-overlay-title="Wallpaper Strip" { spawn-sh "~/.local/bin/wallpicker --strip"; }
     Mod+S { spawn-sh "noctalia msg panel-toggle control-center"; }
     Mod+Shift+Comma { spawn-sh "noctalia msg settings-toggle"; }
     Alt+Tab { spawn-sh "noctalia msg window-switcher hold"; }
