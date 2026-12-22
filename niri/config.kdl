@@ -269,14 +269,15 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-spawn-sh-at-startup "python3 ~/.local/share/cachy-splash/splash.py"
+// In gaming mode (see `gaming-mode`) only a stripped-down noctalia is started.
+spawn-sh-at-startup "[ -e /etc/gaming-mode/enabled ] || exec python3 ~/.local/share/cachy-splash/splash.py"
 // Pixel CachyOS splash on login.
-spawn-at-startup "noctalia"
+spawn-sh-at-startup "if [ -e /etc/gaming-mode/enabled ]; then exec ~/.local/bin/gaming-mode session; else exec noctalia; fi"
 // Media player with lyrics that slides in from the right screen edge.
-spawn-at-startup "qs" "-n" "-c" "sidetune"
+spawn-sh-at-startup "[ -e /etc/gaming-mode/enabled ] || exec qs -n -c sidetune"
 // spawn-sh so the ~ actually gets expanded by the shell.
 // Restores the last wallpaper chosen in wallpicker (image via swaybg, video via mpvpaper).
-spawn-sh-at-startup "~/.local/bin/wallpicker --restore"
+spawn-sh-at-startup "[ -e /etc/gaming-mode/enabled ] || exec ~/.local/bin/wallpicker --restore"
 // waybar disabled: noctalia already draws the top bar (as in the screenshot).
 // spawn-at-startup "waybar"
 
@@ -365,10 +366,9 @@ window-rule {
     // block-out-from "screencast"
 }
 
-// Example: enable rounded corners for all windows.
-// (This example rule is commented out with a "/-" in front.)
+// Square corners for all windows.
 window-rule {
-    geometry-corner-radius 10
+    geometry-corner-radius 0
     clip-to-geometry true
 }
 
@@ -409,6 +409,7 @@ binds {
     // Voice typing: press once to start listening, again to type the text into the focused window.
     Mod+Z repeat=false hotkey-overlay-title="Voice typing: start/stop" { spawn "/home/worthy/.local/bin/voice-type"; }
     Mod+Shift+Z repeat=false hotkey-overlay-title="Voice typing: cancel" { spawn "/home/worthy/.local/bin/voice-type" "cancel"; }
+    Mod+Shift+G repeat=false hotkey-overlay-title="Gaming mode: on/off (reboots)" { spawn "/home/worthy/.local/bin/gaming-mode" "toggle"; }
     Mod+Alt+V hotkey-overlay-title="Proton VPN: connect" { spawn "/home/worthy/.local/bin/vpn-on"; }
 
 
@@ -640,7 +641,7 @@ binds {
 
     // Move the focused window between the floating and the tiling layout.
     Mod+V       { toggle-window-floating; }
-    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+    Mod+Ctrl+V  { switch-focus-between-floating-and-tiling; }
 
     // Toggle tabbed column display mode.
     // Windows in this column will appear as vertical tabs,
@@ -655,8 +656,10 @@ binds {
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
 
-    Mod+Shift+S { screenshot; }
-    Print { screenshot; }
+    Mod+Shift+S hotkey-overlay-title="Screenshot (Catppuccin picker)" { spawn "/home/worthy/.local/bin/screenshot-menu"; }
+    Mod+Ctrl+Shift+S hotkey-overlay-title="Screenshot (niri built-in)" { screenshot; }
+    Mod+Shift+V repeat=false hotkey-overlay-title="Screen record: start/stop" { spawn "/home/worthy/.local/bin/screen-record"; }
+    Print { spawn "/home/worthy/.local/bin/screenshot-menu"; }
     Ctrl+Print { screenshot-screen; }
     Alt+Print { screenshot-window; }
 
@@ -679,7 +682,22 @@ binds {
     Mod+Shift+P { power-off-monitors; }
 }
 
-include "noctalia.kdl"
+
+// Laptop screen at full 144 Hz.
+output "eDP-1" {
+    mode "1920x1080@144.001"
+}
+
+// Battery: render the desktop on the Intel iGPU (renderD128) so the NVIDIA dGPU can sleep.
+// Games still use NVIDIA via prime-run or gaming mode.
+debug {
+    render-drm-device "/dev/dri/renderD128"
+}
+
+// Firefox hardware video decoding on the Intel iGPU instead of NVIDIA.
+environment {
+    MOZ_DRM_DEVICE "/dev/dri/renderD128"
+}
 
 // Pixel look overrides live in their own file (niri merges layout across includes,
 // but forbids two layout blocks in the same file). Must stay after noctalia.kdl.
@@ -696,3 +714,7 @@ window-rule {
     opacity 1.0
 }
 
+// Exists only while gaming mode is on. Keep last so it wins.
+include optional=true "gaming-active.kdl"
+
+include "noctalia.kdl"

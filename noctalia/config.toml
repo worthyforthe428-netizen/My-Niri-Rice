@@ -1,0 +1,223 @@
+[accessibility]
+ui_scale = 1.20
+
+[bar.default]
+center = [ "cat", "audio_visualizer", "music", "spacer_media", "media" ]
+concave_edge_corners = true
+end = [ "app_steam", "app_discord", "app_telegram", "tray", "notifications", "network", "volume", "timer", "clock", "session" ]
+margin_edge = 0
+margin_ends = 0
+radius_bottom_left = 12
+radius_bottom_right = 12
+radius_top_left = 0
+radius_top_right = 0
+scale = 1.10
+start = [ "launcher", "wallpaper", "workspaces" ]
+thickness = 35
+
+    [[bar.default.capsule_group]]
+    border = ""
+    fill = "on_secondary"
+    id = "g1"
+    members = [ "temp", "sysmon_2", "sysmon_3" ]
+    opacity = 1.0
+    padding = 6.0
+
+[shell]
+font_family = "DepartureMono Nerd Font"
+clipboard_image_action_command = "satty -f -"
+launch_apps_as_systemd_services = true
+polkit_agent = true
+settings_show_advanced = true
+
+    [shell.greeter_sync]
+    auto_sync = true
+
+    [shell.launcher]
+    show_app_actions = true
+
+    [shell.panel]
+    open_near_click_control_center = true
+    session_placement = "floating"
+    session_position = "center"
+
+    [shell.screenshot]
+    copy_to_clipboard = false
+    pipe_command = "satty -f -"
+    pipe_to_command = true
+    save_to_file = false
+
+    [[shell.session.actions]]
+    action = "lock"
+    countdown_seconds = 0.0
+    enabled = true
+    shortcut = "1"
+    variant = "default"
+
+    [[shell.session.actions]]
+    action = "logout"
+    countdown_seconds = 0.0
+    enabled = true
+    shortcut = "2"
+    variant = "default"
+
+    [[shell.session.actions]]
+    action = "lock_and_suspend"
+    countdown_seconds = 3.0
+    enabled = true
+    shortcut = "3"
+    variant = "default"
+
+    [[shell.session.actions]]
+    action = "reboot"
+    countdown_seconds = 3.0
+    enabled = true
+    shortcut = "4"
+    variant = "default"
+
+    [[shell.session.actions]]
+    action = "shutdown"
+    countdown_seconds = 3.0
+    enabled = true
+    shortcut = "5"
+    variant = "destructive"
+
+    [[shell.session.actions]]
+    action = "command"
+    command = "/home/worthy/.local/bin/gaming-mode toggle"
+    countdown_seconds = 3.0
+    enabled = true
+    glyph = "device-gamepad-2"
+    label = "Gaming mode"
+    shortcut = "6"
+    variant = "default"
+
+[system.monitor]
+gpu_poll_seconds = 2
+
+[theme]
+mode = "dark"
+source = "wallpaper"
+wallpaper_scheme = "m3-tonal-spot"
+
+    [theme.templates]
+    builtin_ids = [ "btop", "gtk3", "gtk4", "kcolorscheme", "kitty", "qt", "alacritty" ]
+
+[widget.clock]
+color = "secondary"
+format = "{:%H:%M}"
+
+[widget.launcher]
+color = "secondary"
+
+[widget.media]
+hide_album_art = true
+hide_artist = true
+hide_when_no_media = true
+max_length = 320
+title_scroll = "on_hover"
+
+[widget.network]
+color = "secondary"
+show_label = false
+
+[widget.notifications]
+color = "secondary"
+
+[widget.session]
+color = "secondary"
+
+[widget.spacer_1]
+type = "spacer"
+
+[widget.temp]
+show_value = false
+
+[widget.sysmon_2]
+glyph = "gpu-usage"
+show_value = false
+stat = "gpu_temp"
+type = "sysmon"
+
+[widget.sysmon_3]
+glyph = "cpu-2"
+stat = "ram_used"
+type = "sysmon"
+
+[widget.tray]
+capsule = false
+colorize_icons = true
+drawer = false
+
+[widget.volume]
+color = "secondary"
+
+[widget.workspaces]
+active_pill_size = 2.1
+capsule = false
+empty_color = "primary"
+focused_color = "primary"
+inactive_pill_size = 1.0
+label_source = "id"
+occupied_color = "primary"
+pill_scale = 0.90
+show_labels = true
+
+[widget.wallpaper]
+color = "secondary"
+
+[widget.audio_visualizer]
+centered = false
+color_1 = "secondary"
+color_2 = "secondary"
+mirrored = true
+show_wave = true
+show_when_idle = true
+width = 48
+
+[widget.cat]
+type = "dotnetrob/cat:cat"
+cat_size = 24
+
+[widget.timer]
+type = "noctalia/timer:bar"
+show_idle_on_horizontal = false
+
+[widget.music]
+type = "custom_button"
+color = "secondary"
+glyph = "music"
+
+    [widget.music.actions]
+    left = "media toggle"
+
+[widget.spacer_media]
+type = "spacer"
+length = 80
+
+[widget.app_steam]
+type = "custom_button"
+color = "secondary"
+glyph = "brand-steam"
+tooltip = "Steam"
+
+    [widget.app_steam.actions]
+    left = "exec /usr/bin/steam"
+
+[widget.app_discord]
+type = "custom_button"
+color = "secondary"
+glyph = "brand-discord"
+tooltip = "Discord"
+
+    [widget.app_discord.actions]
+    left = "exec /usr/bin/discord"
+
+[widget.app_telegram]
+type = "custom_button"
+color = "secondary"
+glyph = "brand-telegram"
+tooltip = "Telegram"
+
+    [widget.app_telegram.actions]
+    left = "exec /usr/bin/Telegram"

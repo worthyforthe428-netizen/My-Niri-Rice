@@ -28,3 +28,9 @@ layout {
         color "#0009"
     }
 }
+
+// Kitty is translucent: do not paint the light border behind it, it washes out the background.
+window-rule {
+    match app-id="^kitty"
+    draw-border-with-background false
+}

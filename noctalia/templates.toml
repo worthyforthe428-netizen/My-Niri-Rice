@@ -1,0 +1,5 @@
+# Colours kitty from the wallpaper; the built-in templates stay disabled.
+[theme.templates.user.kitty]
+input_path = "~/.config/noctalia/templates/kitty.conf"
+output_path = "~/.config/kitty/themes/noctalia.conf"
+post_hook = "pkill -USR1 -x kitty || true"
