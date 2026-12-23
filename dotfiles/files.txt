@@ -1,0 +1,25 @@
+# What update.sh collects, relative to $HOME. Everything here lands in home/.
+.config/niri
+.config/noctalia
+.config/kitty
+.config/foot
+.config/fuzzel
+.config/fish
+.config/fastfetch
+.config/fontconfig
+.config/quickshell/sidetune
+.local/state/noctalia/settings.toml
+.local/bin/wallpicker
+.local/bin/screenshot-menu
+.local/bin/screen-record
+.local/bin/voice-type
+.local/bin/vpn-on
+.local/bin/gaming-mode
+.local/share/wallpicker
+.local/share/voice-type
+.local/share/gaming-mode
+.local/share/cachy-splash
+.local/share/fonts/Cozette
+.local/share/fonts/DepartureMono
+.config/wallpicker/state.json
+Downloads/Wallpapers/wallhaven-p9qj59.png

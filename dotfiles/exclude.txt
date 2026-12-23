@@ -1,0 +1,14 @@
+# rsync patterns that update.sh never copies.
+.git/
+__pycache__/
+*.bak
+*.bak-*
+*.save
+*~
+.uuid
+# leftovers from interrupted fish writes
+fish_variables?*
+# created only while gaming mode is on
+gaming-active.kdl
+# large AI models: ./install.sh --voice-models downloads them
+/.local/share/voice-type/models/
