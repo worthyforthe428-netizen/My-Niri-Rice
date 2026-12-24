@@ -1,7 +1,7 @@
 # My-Niri-Dotfiles
 
 <p align="center">
-  <img src="docs/logo/niri.svg" alt="niri" width="280">
+  <img src="https://github.com/user-attachments/assets/07d05cd0-d5dc-4a28-9a35-51bae8f119a0" alt="niri" width="280">
 </p>
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/7ce6698f-f9b9-451b-97c2-228b5ed0f6e1" />
